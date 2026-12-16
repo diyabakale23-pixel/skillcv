@@ -1,0 +1,15 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+sqlalchemy>=2.0,<2.1
+pymysql>=1.1,<2
+cryptography>=42
+pydantic[email]>=2.7,<3
+pydantic-settings>=2.3,<3
+pyjwt>=2.8,<3
+bcrypt>=4.1,<5
+python-multipart>=0.0.9
+# --- added for resume parsing, export and AI ---
+pypdf>=4.2,<7          # extract text from uploaded PDF resumes
+python-docx>=1.1,<2    # read uploaded DOCX resumes and export DOCX
+reportlab>=4.2,<5      # generate text-based (ATS-friendly) PDF resumes
+httpx>=0.27,<1         # backend-only calls to the AI provider
