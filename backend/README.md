@@ -1,5 +1,7 @@
 # SkillCV API
 
+> **Deploying to production (Render + TiDB Cloud + Vercel)?** See [`../DEPLOYMENT.md`](../DEPLOYMENT.md).
+
 FastAPI + SQLAlchemy + **MySQL**. Accounts use an httpOnly session cookie (signed JWT), passwords are
 bcrypt-hashed, and uploaded files are stored on disk under random names (metadata lives in MySQL).
 

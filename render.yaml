@@ -1,0 +1,48 @@
+# Render Blueprint for the SkillCV API (FastAPI). Lives at the repository root; the API code is in ./backend.
+# Secrets are NEVER written here: every `sync: false` value is typed into the Render dashboard.
+services:
+  - type: web
+    name: skillcv-api
+    runtime: python
+    plan: free                  # free = sleeps after 15 min idle (first request ~30-60 s) and has NO persistent disk
+    region: singapore           # pick the region closest to your TiDB Cloud cluster (lower latency)
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    # ONE worker on purpose: the login throttle and AI rate limiter are in-memory, per process.
+    # --proxy-headers lets the app see the real client IP behind Render/Vercel (needed for the login throttle).
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips='*'
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      # ---- database (TiDB Cloud Starter) ----
+      - key: DATABASE_URL       # mysql+pymysql://USER:PASSWORD@HOST:4000/DBNAME?charset=utf8mb4  (see DEPLOYMENT.md)
+        sync: false
+      - key: DB_SSL             # verify the TiDB certificate + hostname
+        value: "true"
+      # ---- security / session ----
+      - key: SECRET_KEY         # Render generates a long random value for you; it never appears in the repo
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: CORS_ORIGINS       # your Vercel URL, e.g. https://skillcv.vercel.app (no trailing slash)
+        sync: false
+      # ---- uploaded files (certificates, marks cards, uploaded resumes) ----
+      # Render's free disk is wiped on every restart/redeploy/sleep, so files go to an S3-compatible bucket (Cloudflare R2).
+      # Prefer a Render persistent disk instead? See DEPLOYMENT.md > "Storage option B".
+      - key: STORAGE_BACKEND
+        value: s3
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT_URL    # R2: https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      # ---- optional AI features (leave blank to keep them off; everything else works) ----
+      - key: ANTHROPIC_API_KEY
+        sync: false

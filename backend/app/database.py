@@ -1,3 +1,4 @@
+import ssl
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine, event
@@ -14,13 +15,26 @@ _engine = None
 _SessionLocal = None
 
 
+def tls_connect_args(ca_path: str = "") -> dict:
+    """PyMySQL TLS arguments that VERIFY the server certificate chain and hostname (no 'skip verify' shortcut)."""
+    if not ca_path:
+        import certifi
+
+        ca_path = certifi.where()
+    return {"ssl": {"ca": ca_path, "check_hostname": True, "verify_mode": ssl.CERT_REQUIRED}}
+
+
 def get_engine():
     global _engine, _SessionLocal
     if _engine is None:
-        url = get_settings().database_url
-        kwargs = {"pool_pre_ping": True, "pool_recycle": 1800}
+        cfg = get_settings()
+        url = cfg.database_url
+        # pool_pre_ping + a short recycle keep us safe from managed MySQL/TiDB closing idle connections.
+        kwargs: dict = {"pool_pre_ping": True, "pool_recycle": 300}
         if url.startswith("sqlite"):
             kwargs = {"connect_args": {"check_same_thread": False}}
+        elif cfg.db_ssl:
+            kwargs["connect_args"] = tls_connect_args(cfg.db_ssl_ca)
         _engine = create_engine(url, **kwargs)
         if url.startswith("sqlite"):  # enforce foreign keys like MySQL does
             @event.listens_for(_engine, "connect")

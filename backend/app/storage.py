@@ -1,20 +1,67 @@
+"""Uploaded-file storage (certificates, marks cards, uploaded resumes).
+
+Two interchangeable backends, chosen with STORAGE_BACKEND:
+  disk (default)  files under UPLOAD_DIR. On cloud hosts this folder must be a PERSISTENT disk, otherwise every
+                  restart/redeploy deletes the files (the database rows would then point at missing files).
+  s3              any S3-compatible bucket (Cloudflare R2, AWS S3, Backblaze B2...). Nothing is kept on local disk.
+
+File names are always random (uuid); user-supplied names are never used as storage keys.
+Generated PDF/DOCX resume exports are NOT stored anywhere: they are built in memory per request.
+"""
 import uuid
 from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import HTTPException, status
+from fastapi.responses import FileResponse, Response
 
 from .config import get_settings
 
 
+# ---------------------------------------------------------------- S3 client (lazy, only when STORAGE_BACKEND=s3)
+_s3 = None
+
+
+def _use_s3() -> bool:
+    return get_settings().storage_backend == "s3"
+
+
+def _client():
+    global _s3
+    if _s3 is None:
+        import boto3
+        from botocore.config import Config
+
+        s = get_settings()
+        missing = [n for n, v in (("S3_BUCKET", s.s3_bucket), ("S3_ACCESS_KEY_ID", s.s3_access_key_id), ("S3_SECRET_ACCESS_KEY", s.s3_secret_access_key)) if not v]
+        if missing:
+            raise RuntimeError(f"STORAGE_BACKEND=s3 but {', '.join(missing)} is not set.")
+        _s3 = boto3.client(
+            "s3",
+            endpoint_url=s.s3_endpoint_url or None,
+            region_name=s.s3_region or None,
+            aws_access_key_id=s.s3_access_key_id,
+            aws_secret_access_key=s.s3_secret_access_key,
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, retries={"max_attempts": 3, "mode": "standard"}),
+        )
+    return _s3
+
+
+def reset_client() -> None:
+    """Used by tests."""
+    global _s3
+    _s3 = None
+
+
+def _key(kind: str, stored_name: str) -> str:
+    return f"{kind}/{Path(stored_name).name}"
+
+
+# ---------------------------------------------------------------- disk helpers
 def _root(kind: str) -> Path:
     root = get_settings().upload_dir / kind
     root.mkdir(parents=True, exist_ok=True)
     return root
-
-
-def save_bytes(kind: str, data: bytes, ext: str) -> str:
-    """Writes the file under a random name; user-supplied names are never used on disk."""
-    stored = f"{uuid.uuid4().hex}.{ext}"
-    (_root(kind) / stored).write_bytes(data)
-    return stored
 
 
 def path_for(kind: str, stored_name: str) -> Path:
@@ -22,8 +69,49 @@ def path_for(kind: str, stored_name: str) -> Path:
     return _root(kind) / Path(stored_name).name
 
 
+# ---------------------------------------------------------------- public API
+def save_bytes(kind: str, data: bytes, ext: str) -> str:
+    """Writes the file under a random name; user-supplied names are never used on disk."""
+    stored = f"{uuid.uuid4().hex}.{ext}"
+    if _use_s3():
+        _client().put_object(Bucket=get_settings().s3_bucket, Key=_key(kind, stored), Body=data)
+    else:
+        (_root(kind) / stored).write_bytes(data)
+    return stored
+
+
 def delete_file(kind: str, stored_name: str) -> None:
     try:
-        path_for(kind, stored_name).unlink(missing_ok=True)
-    except OSError:
+        if _use_s3():
+            _client().delete_object(Bucket=get_settings().s3_bucket, Key=_key(kind, stored_name))
+        else:
+            path_for(kind, stored_name).unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 - a failed cleanup must never fail the request (the DB row is already gone)
         pass
+
+
+def file_response(kind: str, stored_name: str, *, media_type: str, filename: str, disposition: str, headers: dict) -> Response:
+    """Serves a stored file from whichever backend is active; 404 with the usual message when it is gone."""
+    missing = HTTPException(status.HTTP_404_NOT_FOUND, "The file is missing from storage.")
+    if not _use_s3():
+        path = path_for(kind, stored_name)
+        if not path.is_file():
+            raise missing
+        return FileResponse(path, media_type=media_type, filename=filename, content_disposition_type=disposition, headers=headers)
+    try:
+        body = _client().get_object(Bucket=get_settings().s3_bucket, Key=_key(kind, stored_name))["Body"].read()
+    except Exception as exc:  # noqa: BLE001
+        code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+        if code in {"NoSuchKey", "404", "NotFound"}:
+            raise missing from None
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "File storage is temporarily unavailable. Please try again.") from None
+    return Response(body, media_type=media_type, headers={**headers, "Content-Disposition": _content_disposition(disposition, filename)})
+
+
+def _content_disposition(disposition: str, filename: str) -> str:
+    """Same encoding Starlette's FileResponse uses, so non-ASCII file names keep working."""
+    try:
+        filename.encode("ascii")
+        return f'{disposition}; filename="{filename}"'
+    except UnicodeEncodeError:
+        return f"{disposition}; filename*=utf-8''{quote(filename)}"

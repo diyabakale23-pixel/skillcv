@@ -1,5 +1,12 @@
 # What changed (v1 → v2) and breaking changes
 
+## Latest: production deployment support (Render + TiDB Cloud + Vercel). No feature, UI or schema changes
+- `DB_SSL=true` / `DB_SSL_CA`: verified TLS (certificate + hostname) for TiDB Cloud; connection pool recycles every 5 min.
+- `STORAGE_BACKEND=disk|s3`: uploaded files can live in an S3-compatible bucket (Cloudflare R2) because Render's disk is temporary. Default stays `disk`. `python -m app.sync_uploads` copies existing local files to the bucket.
+- `/api/health/db` deployment check; CORS origins tolerate trailing slashes; `SECRET_KEY` must be 32+ chars when `COOKIE_SECURE=true`.
+- `vite.config.ts`: on Vercel, `/api/*` is rewritten at the edge to the Render API (`API_URL` env var), so the site is one origin.
+- New: `render.yaml`, `DEPLOYMENT.md`, `backend/tests/test_deployment.py`. Tests refuse a non-"test" `TEST_DATABASE_URL`.
+
 ## Latest: resume validation + custom resume templates
 - **Resume upload validation:** the Upload Resume page only accepts real resumes. The document's text is checked (resume section headings, contact
   details, dates; marks cards, certificates, ID cards, invoices, job posts and unreadable scans are rejected) - not the file name or extension.

@@ -2,7 +2,6 @@ from datetime import timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -12,7 +11,7 @@ from ..database import get_db
 from ..deps import current_user
 from ..models import Document, User
 from ..schemas import CertificationSelectionIn, DocumentDetailsIn, DocumentOut
-from ..storage import delete_file, path_for, save_bytes
+from ..storage import delete_file, file_response, save_bytes
 from ..validation import (
     ACADEMIC_TYPES,
     DOC_LABEL,
@@ -213,15 +212,13 @@ def set_certification(doc_id: str, body: CertificationSelectionIn, user: User = 
 @router.get("/{doc_id}/file")
 def get_file(doc_id: str, download: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     doc = owned(db, user, doc_id)
-    path = path_for(KIND, doc.stored_name)
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "The file is missing from storage.")
-    return FileResponse(
-        path,
+    return file_response(
+        KIND,
+        doc.stored_name,
         media_type=doc.mime_type,
         filename=doc.original_filename,
         # Word files can't be rendered by a browser, so they are always delivered as downloads.
-        content_disposition_type="inline" if (not download and doc.mime_type in PREVIEWABLE_MIME) else "attachment",
+        disposition="inline" if (not download and doc.mime_type in PREVIEWABLE_MIME) else "attachment",
         headers={
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-cache",

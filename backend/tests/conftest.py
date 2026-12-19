@@ -6,6 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 # Tests run against TEST_DATABASE_URL (e.g. a throwaway MySQL schema) or a temp SQLite file.
+# The fixtures below DROP ALL TABLES in that database, so refuse anything that doesn't look like a throwaway one
+# (protects a real TiDB/MySQL database if its URL is pasted here by mistake).
+_test_url = os.environ.get("TEST_DATABASE_URL", "")
+if _test_url and not _test_url.startswith("sqlite") and "test" not in _test_url.rsplit("/", 1)[-1].lower():
+    raise RuntimeError("TEST_DATABASE_URL must point to a throwaway database whose name contains 'test'; the tests drop every table in it.")
 _tmp = tempfile.mkdtemp(prefix="skillcv-test-")
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", f"sqlite:///{_tmp}/test.db")
 os.environ["UPLOAD_DIR"] = os.path.join(_tmp, "uploads")

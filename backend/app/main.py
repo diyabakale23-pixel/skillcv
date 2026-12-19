@@ -11,6 +11,7 @@ from .database import Base, get_engine
 from . import models  # noqa: F401  (registers tables)
 from .migrate import widen_statements
 from . import ai as ai_client
+from . import storage
 from .routers import ai, ats, auth, dashboard, documents, jobs, learning, resume_uploads, resumes, skill_gap, templates
 
 
@@ -46,8 +47,11 @@ def create_template_table() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     s = get_settings()
-    if s.secret_key == INSECURE_DEFAULT_KEY and s.cookie_secure:
-        raise RuntimeError("SECRET_KEY must be changed from the default before running with COOKIE_SECURE=true.")
+    if s.cookie_secure and (s.secret_key == INSECURE_DEFAULT_KEY or len(s.secret_key) < 32):
+        raise RuntimeError("SECRET_KEY must be a long random string (32+ characters, not the default) when COOKIE_SECURE=true.")
+    if s.storage_backend == "s3":
+        storage.reset_client()
+        storage._client()  # fail fast on missing S3_* settings (no network call is made here)
     widen_narrow_columns()
     create_template_table()
     yield
@@ -86,3 +90,15 @@ async def security_headers(request: Request, call_next):
 @app.get("/api/health", tags=["meta"])
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/health/db", tags=["meta"])
+def health_db():
+    """Deployment check: can the API reach the database (TLS included)? Reveals no connection details."""
+    try:
+        with get_engine().connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception:  # noqa: BLE001
+        logging.getLogger("skillcv").exception("Database health check failed")
+        return JSONResponse(status_code=503, content={"status": "error", "database": "unreachable"})
+    return {"status": "ok", "database": "reachable"}

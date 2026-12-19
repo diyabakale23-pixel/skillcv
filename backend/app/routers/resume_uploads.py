@@ -1,5 +1,4 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,7 +9,7 @@ from ..deps import current_user
 from ..models import ResumeUpload, User
 from ..parser import INVALID_RESUME_MESSAGE, ExtractionError, extract_text, looks_like_resume, parse_resume_text
 from ..schemas import ResumeUploadDetail, ResumeUploadOut
-from ..storage import delete_file, path_for, save_bytes
+from ..storage import delete_file, file_response, save_bytes
 from ..validation import RESUME_MIME, ValidationFailure, check_file, safe_display_name
 
 router = APIRouter(prefix="/api/resume-uploads", tags=["resume uploads"])
@@ -79,12 +78,9 @@ def get_upload(upload_id: str, user: User = Depends(current_user), db: Session =
 @router.get("/{upload_id}/file")
 def download_upload(upload_id: str, download: bool = True, user: User = Depends(current_user), db: Session = Depends(get_db)):
     u = owned_upload(db, user, upload_id)
-    path = path_for(KIND, u.stored_name)
-    if not path.is_file():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "The file is missing from storage.")
-    return FileResponse(path, media_type=u.mime_type, filename=u.original_filename,
-                        content_disposition_type="attachment" if download else "inline",
-                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache"})
+    return file_response(KIND, u.stored_name, media_type=u.mime_type, filename=u.original_filename,
+                         disposition="attachment" if download else "inline",
+                         headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache"})
 
 
 @router.delete("/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)

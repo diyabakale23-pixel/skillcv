@@ -3,6 +3,8 @@ uvicorn[standard]>=0.30,<1
 sqlalchemy>=2.0,<2.1
 pymysql>=1.1,<2
 cryptography>=42
+certifi>=2024.2.2        # CA bundle used to verify the TiDB Cloud TLS certificate
+boto3>=1.34,<2           # optional S3-compatible file storage (STORAGE_BACKEND=s3, e.g. Cloudflare R2)
 pydantic[email]>=2.7,<3
 pydantic-settings>=2.3,<3
 pyjwt>=2.8,<3
